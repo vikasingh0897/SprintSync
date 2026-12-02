@@ -118,9 +118,6 @@ function emitTaskDeleted(taskId) {
 function emitTaskAssigned(data) {
   if (io) {
     io.emit('task:assigned', data);
-    if (data.employee?.userId) {
-      io.to(`user:${data.employee.userId}`).emit('notification:new', data);
-    }
   }
 }
 

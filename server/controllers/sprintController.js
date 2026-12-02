@@ -300,6 +300,8 @@ const deleteSprint = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Sprint not found' });
     }
 
+    await employeeService.syncTaskStats();
+
     // ── Real-time Socket Broadcast ──
     emitSprintDeleted(id);
 

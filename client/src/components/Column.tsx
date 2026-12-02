@@ -35,7 +35,11 @@ export function Column({
   const inputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const { setNodeRef } = useDroppable({ id, data: { type: 'Column', title } });
+  const { setNodeRef, isOver } = useDroppable({ id, data: { type: 'Column', title } });
+
+  useEffect(() => {
+    setEditTitle(title);
+  }, [title]);
 
   useEffect(() => {
     if (isEditing) inputRef.current?.focus();
@@ -61,7 +65,11 @@ export function Column({
   };
 
   return (
-    <div className="kanban-column snap-start flex flex-col gap-3 shrink-0 h-full max-h-full bg-[#151722]/80 border border-white/[0.06] rounded-2xl p-3">
+    <div
+      className={`kanban-column snap-start flex flex-col gap-3 shrink-0 h-full max-h-full min-h-0 bg-[#151722]/80 border rounded-2xl p-3 transition-colors ${
+        isOver ? 'border-indigo-500/50 bg-indigo-500/[0.04]' : 'border-white/[0.06]'
+      }`}
+    >
       {/* Column Header */}
       <div className="flex items-center justify-between px-1 shrink-0">
         <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -94,6 +102,7 @@ export function Column({
           <button
             onClick={() => setShowMenu(v => !v)}
             className="text-gray-500 hover:text-white transition-colors p-1 rounded-lg hover:bg-white/5"
+            aria-label={`Column options for ${title}`}
           >
             <span className="material-symbols-outlined text-[18px]">more_horiz</span>
           </button>
@@ -129,7 +138,10 @@ export function Column({
       {/* Tasks Area */}
       <div
         ref={setNodeRef}
-        className="flex flex-col gap-2 min-h-[120px] flex-1 overflow-y-auto custom-scrollbar rounded-xl transition-colors pb-2"
+        data-column-id={id}
+        className={`flex flex-col gap-2 min-h-[140px] flex-1 overflow-y-auto custom-scrollbar rounded-xl transition-colors pb-2 ${
+          isOver ? 'bg-indigo-500/[0.04]' : ''
+        }`}
       >
         <SortableContext items={tasks.map(t => t.id)} strategy={verticalListSortingStrategy}>
           {tasks.map(task => (
@@ -137,7 +149,13 @@ export function Column({
           ))}
         </SortableContext>
         {tasks.length === 0 && (
-          <div className="flex-1 flex items-center justify-center rounded-xl border-2 border-dashed border-white/5 text-gray-600 text-sm min-h-[100px]">
+          <div
+            className={`flex-1 flex items-center justify-center rounded-xl border-2 border-dashed text-sm min-h-[120px] transition-colors ${
+              isOver
+                ? 'border-indigo-500/50 text-indigo-300 bg-indigo-500/10'
+                : 'border-white/5 text-gray-600'
+            }`}
+          >
             Drop tasks here
           </div>
         )}

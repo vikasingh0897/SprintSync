@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Board } from '../../components/Board';
-import { sprintsApi, API_URL } from '../../lib/api';
+import { sprintsApi, getApiUrl } from '../../lib/api';
 import { getSocket } from '../../lib/socket';
 
 interface Sprint {
@@ -75,6 +75,20 @@ export default function BoardPage() {
   const [notifyMessage, setNotifyMessage] = useState('');
   const [isSendingNotify, setIsSendingNotify] = useState(false);
   const [emailToast, setEmailToast] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
+  const [confirmDeleteSprint, setConfirmDeleteSprint] = useState<Sprint | null>(null);
+  const [deletingSprint, setDeletingSprint] = useState(false);
+
+  const selectedSprintIdRef = useRef(selectedSprintId);
+  useEffect(() => {
+    selectedSprintIdRef.current = selectedSprintId;
+  }, [selectedSprintId]);
+
+  const showToast = (type: 'success' | 'warning', text: string) => {
+    setEmailToast({ type, text });
+    setTimeout(() => {
+      setEmailToast((curr) => (curr?.text === text ? null : curr));
+    }, 6000);
+  };
 
   // Load sprints on mount (zero dummy fallback)
   useEffect(() => {
@@ -108,7 +122,7 @@ export default function BoardPage() {
             : prev;
         return [newSprint, ...updatedPrev];
       });
-      if (newSprint.status === 'active' || !selectedSprintId) {
+      if (newSprint.status === 'active' || !selectedSprintIdRef.current) {
         setSelectedSprintId(id);
       }
     };
@@ -116,8 +130,9 @@ export default function BoardPage() {
     const handleSprintDeleted = ({ id }: { id: string }) => {
       setSprints((prev) => {
         const remaining = prev.filter((s) => (s._id || s.id) !== id);
-        if (selectedSprintId === id) {
-          setSelectedSprintId(remaining.length > 0 ? (remaining[0]._id || remaining[0].id || '') : '');
+        if (selectedSprintIdRef.current === id) {
+          const nextId = remaining.length > 0 ? (remaining[0]._id || remaining[0].id || '') : '';
+          queueMicrotask(() => setSelectedSprintId(nextId));
         }
         return remaining;
       });
@@ -146,7 +161,7 @@ export default function BoardPage() {
       socket.off('sprint:deleted', handleSprintDeleted);
       socket.off('sprint:updated', handleSprintUpdated);
     };
-  }, [selectedSprintId]);
+  }, []);
 
   const openCreateSprintModal = () => {
     const today = new Date().toISOString().split('T')[0];
@@ -199,19 +214,17 @@ export default function BoardPage() {
       });
       if (res.success) {
         setIsNotifyModalOpen(false);
-        setEmailToast({
-          type: res.emailSent === false ? 'warning' : 'success',
-          text:
-            res.emailSent === false
-              ? `In-app notification sent, but Brevo email failed: ${res.emailError || 'Check email configuration.'}`
-              : `${res.message || 'Sprint notification email sent'}${res.emailProvider ? ` (${res.emailProvider})` : ''}.`,
-        });
-        setTimeout(() => setEmailToast(null), 6000);
+        showToast(
+          res.emailSent === false ? 'warning' : 'success',
+          res.emailSent === false
+            ? `In-app notification sent, but email failed: ${res.emailError || 'Check email configuration.'}`
+            : `${res.message || 'Sprint notification email sent'}${res.emailProvider ? ` (${res.emailProvider})` : ''}.`
+        );
       } else {
-        alert(res.message || 'Failed to send sprint notification');
+        showToast('warning', res.message || 'Failed to send sprint notification');
       }
     } catch (err: any) {
-      alert(`Error connecting to backend server (${API_URL}):\n${err?.message || 'Network connection failed'}`);
+      showToast('warning', `Error connecting to backend server (${getApiUrl()}): ${err?.message || 'Network connection failed'}`);
     } finally {
       setIsSendingNotify(false);
     }
@@ -260,17 +273,16 @@ export default function BoardPage() {
             })
           );
           if (sprintStatus === 'completed' && res.emailSent !== undefined) {
-            setEmailToast({
-              type: res.emailSent ? 'success' : 'warning',
-              text: res.emailSent
+            showToast(
+              res.emailSent ? 'success' : 'warning',
+              res.emailSent
                 ? `Sprint completed! End summary email dispatched via ${res.emailProvider || 'email service'}.`
-                : `Sprint completed, but summary email failed: ${res.emailError || 'Check Brevo configuration.'}`,
-            });
-            setTimeout(() => setEmailToast(null), 6000);
+                : `Sprint completed, but summary email failed: ${res.emailError || 'Check email configuration.'}`
+            );
           }
           setIsSprintModalOpen(false);
         } else {
-          alert(res.message || 'Failed to update sprint');
+          showToast('warning', res.message || 'Failed to update sprint');
         }
       } else {
         const res = await sprintsApi.create({
@@ -294,21 +306,20 @@ export default function BoardPage() {
           });
           setSelectedSprintId(newId);
           if (notifyTeamOnCreate && res.emailSent !== undefined) {
-            setEmailToast({
-              type: res.emailSent ? 'success' : 'warning',
-              text: res.emailSent
-                ? `Sprint "${newSprint.name}" created & team notified via ${res.emailProvider || 'Brevo'}.`
-                : `Sprint created, but team email failed: ${res.emailError || 'Check Brevo configuration.'}`,
-            });
-            setTimeout(() => setEmailToast(null), 6000);
+            showToast(
+              res.emailSent ? 'success' : 'warning',
+              res.emailSent
+                ? `Sprint "${newSprint.name}" created & team notified via ${res.emailProvider || 'email service'}.`
+                : `Sprint created, but team email failed: ${res.emailError || 'Check email configuration.'}`
+            );
           }
           setIsSprintModalOpen(false);
         } else {
-          alert(res.message || 'Failed to create sprint');
+          showToast('warning', res.message || 'Failed to create sprint');
         }
       }
     } catch (err: any) {
-      alert(`Error connecting to backend server (${API_URL}):\n${err?.message || 'Network connection failed'}`);
+      showToast('warning', `Error connecting to backend server (${getApiUrl()}): ${err?.message || 'Network connection failed'}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -329,27 +340,23 @@ export default function BoardPage() {
         );
         if (status === 'active') setSelectedSprintId(sprintId);
         if (status === 'completed' && res.emailSent !== undefined) {
-          setEmailToast({
-            type: res.emailSent ? 'success' : 'warning',
-            text: res.emailSent
-              ? `Sprint marked Completed! End summary email sent via ${res.emailProvider || 'Brevo'}.`
-              : `Sprint marked Completed, but summary email failed: ${res.emailError || 'Check Brevo configuration.'}`,
-          });
-          setTimeout(() => setEmailToast(null), 6000);
+          showToast(
+            res.emailSent ? 'success' : 'warning',
+            res.emailSent
+              ? `Sprint marked Completed! End summary email sent via ${res.emailProvider || 'email service'}.`
+              : `Sprint marked Completed, but summary email failed: ${res.emailError || 'Check email configuration.'}`
+          );
         }
       } else {
-        alert(res.message || 'Failed to update sprint status');
+        showToast('warning', res.message || 'Failed to update sprint status');
       }
     } catch (err: any) {
-      alert(`Error updating sprint (${API_URL}):\n${err?.message || 'Network connection failed'}`);
+      showToast('warning', `Error updating sprint (${getApiUrl()}): ${err?.message || 'Network connection failed'}`);
     }
   };
 
   const handleDeleteSprint = async (sprintId: string) => {
-    if (!confirm('Are you sure you want to delete this sprint and its tasks? Connected team members will see this immediately.')) {
-      return;
-    }
-
+    setDeletingSprint(true);
     try {
       const res = await sprintsApi.delete(sprintId);
       if (res.success) {
@@ -358,15 +365,19 @@ export default function BoardPage() {
         if (selectedSprintId === sprintId) {
           setSelectedSprintId(remaining.length > 0 ? (remaining[0]._id || remaining[0].id || '') : '');
         }
+        setConfirmDeleteSprint(null);
       } else {
-        alert(res.message || 'Failed to delete sprint');
+        showToast('warning', res.message || 'Failed to delete sprint');
       }
     } catch (err: any) {
-      alert(`Error deleting sprint (${API_URL}):\n${err?.message || 'Network connection failed'}`);
+      showToast('warning', `Error deleting sprint (${getApiUrl()}): ${err?.message || 'Network connection failed'}`);
+    } finally {
+      setDeletingSprint(false);
     }
   };
 
   const currentSprint = sprints.find((s) => (s._id || s.id) === selectedSprintId) || sprints[0];
+  const resolvedSprintId = currentSprint ? (currentSprint._id || currentSprint.id || '') : '';
 
   const filteredModalSprints = useMemo(() => {
     if (sprintFilterTab === 'all') return sprints;
@@ -422,7 +433,7 @@ export default function BoardPage() {
                     <span className="material-symbols-outlined text-[15px]">edit</span>
                   </button>
                   <button
-                    onClick={() => handleDeleteSprint(currentSprint._id || currentSprint.id || '')}
+                    onClick={() => setConfirmDeleteSprint(currentSprint)}
                     title="Delete Sprint"
                     className="text-gray-400 hover:text-red-400 p-0.5 transition-colors shrink-0"
                   >
@@ -455,12 +466,12 @@ export default function BoardPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             {/* Search */}
-            <div className="relative w-full sm:w-52">
+            <div className="relative w-full sm:w-44">
               <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-[18px]">search</span>
               <input
-                className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-4 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500/40 transition-all"
+                className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500/40 transition-all"
                 placeholder="Search tasks..."
                 type="text"
                 value={searchQuery}
@@ -472,7 +483,7 @@ export default function BoardPage() {
             {sprints.length > 0 && (
               <button
                 onClick={() => setIsManageModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 rounded-xl text-xs font-semibold transition-all"
+                className="flex items-center gap-1.5 px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 rounded-xl text-xs font-semibold transition-all whitespace-nowrap"
                 title="View and manage all sprint iterations"
               >
                 <span className="material-symbols-outlined text-[17px]">view_timeline</span>
@@ -480,12 +491,12 @@ export default function BoardPage() {
               </button>
             )}
 
-            {/* Notify Team via Brevo Email */}
+            {/* Notify Team via Email */}
             {currentSprint && (
               <button
                 onClick={() => openNotifyModal(currentSprint)}
-                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 rounded-xl text-xs font-semibold transition-all"
-                title="Send Sprint Notification / Summary Email via Brevo"
+                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 rounded-xl text-xs font-semibold transition-all whitespace-nowrap"
+                title="Send Sprint Notification / Summary Email"
               >
                 <span className="material-symbols-outlined text-[17px]">mail</span>
                 <span>Notify Team</span>
@@ -495,21 +506,23 @@ export default function BoardPage() {
             {/* New Sprint Button */}
             <button
               onClick={openCreateSprintModal}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 rounded-xl text-xs font-semibold transition-all shadow-sm"
+              className="flex items-center gap-1.5 px-3 py-2 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/35 text-indigo-300 rounded-xl text-xs font-semibold transition-all shadow-sm whitespace-nowrap"
               title="Create new Sprint Iteration in Real-Time"
             >
-              <span className="material-symbols-outlined text-[18px]">timer</span>
+              <span className="material-symbols-outlined text-[17px]">timer</span>
               <span>New Sprint</span>
             </button>
 
             {/* New Column */}
-            <button
-              onClick={() => document.getElementById('new-column-btn')?.click()}
-              className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-indigo-500 to-violet-600 text-white rounded-xl text-xs font-semibold hover:from-indigo-600 hover:to-violet-700 transition-all shadow-lg shadow-indigo-500/20"
-            >
-              <span className="material-symbols-outlined text-[18px]">add</span>
-              <span>New Column</span>
-            </button>
+            {sprints.length > 0 && (
+              <button
+                onClick={() => document.getElementById('new-column-btn')?.click()}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-indigo-500 to-violet-600 text-white rounded-xl text-xs font-semibold hover:from-indigo-600 hover:to-violet-700 transition-all shadow-lg shadow-indigo-500/20 whitespace-nowrap"
+              >
+                <span className="material-symbols-outlined text-[17px]">add</span>
+                <span>New Column</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -534,8 +547,20 @@ export default function BoardPage() {
         )}
       </div>
 
-      {/* Empty State Banner when user has 0 sprints */}
-      {!loadingSprints && sprints.length === 0 ? (
+      {/* Loading, Empty State Banner, or Active Board */}
+      {loadingSprints ? (
+        <div className="max-w-full px-4 sm:px-6 flex gap-4 sm:gap-5 mt-3 overflow-hidden">
+          {[1, 2, 3, 4].map((n) => (
+            <div
+              key={n}
+              className="kanban-column shrink-0 h-[420px] bg-[#151722]/80 border border-white/[0.06] rounded-2xl p-3 space-y-3 animate-pulse"
+            >
+              <div className="h-6 w-28 rounded-lg bg-white/10" />
+              <div className="h-24 rounded-xl bg-white/5" />
+            </div>
+          ))}
+        </div>
+      ) : sprints.length === 0 ? (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
           <div className="bg-[#161824] border border-indigo-500/25 rounded-2xl p-6 sm:p-10 text-center relative overflow-hidden">
             <div className="pointer-events-none absolute -top-20 left-1/2 -translate-x-1/2 w-80 h-80 rounded-full bg-indigo-600/10 blur-3xl" />
@@ -558,7 +583,7 @@ export default function BoardPage() {
           </div>
         </div>
       ) : (
-        <Board searchQuery={searchQuery} sprintId={selectedSprintId || undefined} />
+        <Board searchQuery={searchQuery} sprintId={resolvedSprintId || undefined} />
       )}
 
       {/* ── GitHub-Style Create / Edit Sprint Modal ── */}
@@ -701,7 +726,7 @@ export default function BoardPage() {
                     className="rounded border-white/20 bg-[#181a26] text-indigo-500 focus:ring-indigo-500"
                   />
                   <span className="text-xs text-gray-300">
-                    Notify all team members via Brevo email when sprint starts
+                    Notify all team members via email when sprint starts
                   </span>
                 </label>
               )}
@@ -855,7 +880,10 @@ export default function BoardPage() {
                           <span className="material-symbols-outlined text-[16px]">edit</span>
                         </button>
                         <button
-                          onClick={() => handleDeleteSprint(id)}
+                          onClick={() => {
+                            setIsManageModalOpen(false);
+                            setConfirmDeleteSprint(s);
+                          }}
                           className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition"
                           title="Delete"
                         >
@@ -930,7 +958,7 @@ export default function BoardPage() {
               </div>
 
               <p className="text-[11px] text-gray-400">
-                Dispatched via Brevo email + real-time in-app notification to all team members.
+                Dispatched via team email + real-time in-app notification to all team members.
               </p>
 
               <div className="pt-2 flex justify-end gap-2">
@@ -950,6 +978,49 @@ export default function BoardPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── Delete Sprint Confirmation Modal ── */}
+      {confirmDeleteSprint && (
+        <div
+          className="fixed inset-0 z-[350] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingSprint) setConfirmDeleteSprint(null);
+          }}
+        >
+          <div className="w-full max-w-sm bg-[#181a26] border border-white/10 rounded-2xl p-6 shadow-2xl animate-in zoom-in-95 duration-150">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-xl bg-red-500/15 text-red-400 flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined">delete_forever</span>
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">Delete Sprint?</h3>
+                <p className="text-xs text-gray-400 truncate max-w-[230px]">{confirmDeleteSprint.name}</p>
+              </div>
+            </div>
+            <p className="text-xs text-gray-400 leading-relaxed mb-5">
+              This will permanently delete this sprint and all tasks inside it. Connected team members will see this immediately.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteSprint(null)}
+                disabled={deletingSprint}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-300 bg-white/5 hover:bg-white/10"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteSprint(confirmDeleteSprint._id || confirmDeleteSprint.id || '')}
+                disabled={deletingSprint}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-red-600 hover:bg-red-500 disabled:opacity-50"
+              >
+                {deletingSprint ? 'Deleting...' : 'Delete Sprint'}
+              </button>
+            </div>
           </div>
         </div>
       )}

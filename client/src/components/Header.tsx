@@ -48,6 +48,8 @@ export function Header() {
           }
         })
         .catch(() => {});
+    } else {
+      setNotifications([]);
     }
   }, [user]);
 
@@ -55,26 +57,45 @@ export function Header() {
   useEffect(() => {
     const socket = getSocket();
 
-    const handleNewNotif = (notif: NotificationItem) => {
-      setNotifications((prev) => [notif, ...prev]);
-      setToastAlert(notif.title + ': ' + notif.message);
+    const addUniqueNotif = (notif: NotificationItem) => {
+      if (!notif?.title) return;
+      const notifId = notif._id || notif.id;
+      setNotifications((prev) => {
+        if (notifId && prev.some((n) => (n._id || n.id) === notifId)) return prev;
+        return [notif, ...prev].slice(0, 30);
+      });
+      setToastAlert(notif.title + (notif.message ? ': ' + notif.message : ''));
       setTimeout(() => setToastAlert(null), 5000);
     };
 
+    const handleNewNotif = (notif: NotificationItem) => {
+      addUniqueNotif(notif);
+    };
+
+    const handleBroadcastNotif = (notif: NotificationItem & { recipientId?: string | null }) => {
+      if (notif.recipientId && user?.id && String(notif.recipientId) !== String(user.id)) {
+        return;
+      }
+      addUniqueNotif(notif);
+    };
+
     const handleTaskAssigned = (data: any) => {
-      const msg = `⚡ Task Assigned: ${data.task?.title} (${data.task?.priority} Priority)`;
+      if (!data?.task?.title) return;
+      const msg = `⚡ Task Assigned: ${data.task.title} (${data.task.priority} Priority)`;
       setToastAlert(msg);
       setTimeout(() => setToastAlert(null), 5000);
     };
 
     socket.on('notification:new', handleNewNotif);
+    socket.on('notification:broadcast', handleBroadcastNotif);
     socket.on('task:assigned', handleTaskAssigned);
 
     return () => {
       socket.off('notification:new', handleNewNotif);
+      socket.off('notification:broadcast', handleBroadcastNotif);
       socket.off('task:assigned', handleTaskAssigned);
     };
-  }, []);
+  }, [user?.id]);
 
   // Close dropdowns on outside click
   useEffect(() => {

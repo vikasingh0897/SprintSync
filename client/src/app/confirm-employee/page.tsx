@@ -2,7 +2,7 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { employeesApi, API_URL } from '../../lib/api';
+import { employeesApi, getApiUrl } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import Link from 'next/link';
 
@@ -79,7 +79,7 @@ function ConfirmEmployeeContent() {
         setError(res.message || 'Failed to confirm account.');
       }
     } catch (err: any) {
-      setError(`Error connecting to backend server (${API_URL}): ${err?.message || 'Network connection failed'}`);
+      setError(`Error connecting to backend server (${getApiUrl()}): ${err?.message || 'Network connection failed'}`);
     } finally {
       setSubmitting(false);
     }

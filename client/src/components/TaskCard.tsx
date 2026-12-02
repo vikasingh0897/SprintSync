@@ -50,8 +50,12 @@ export function TaskCard({
     <div
       ref={setNodeRef}
       style={style}
-      className="group bg-[#242632] border border-white/[0.06] hover:border-indigo-500/35 rounded-xl p-3.5 sm:p-4 relative cursor-pointer transition-all duration-200 hover:shadow-xl hover:shadow-indigo-500/10 hover:-translate-y-0.5"
-      onClick={onClick}
+      {...attributes}
+      {...listeners}
+      className="group bg-[#242632] border border-white/[0.06] hover:border-indigo-500/35 rounded-xl p-3.5 sm:p-4 relative cursor-grab active:cursor-grabbing select-none transition-all duration-200 hover:shadow-xl hover:shadow-indigo-500/10 hover:-translate-y-0.5"
+      onClick={() => {
+        if (!isDragging) onClick?.();
+      }}
     >
       {/* Priority bar */}
       <div
@@ -71,10 +75,7 @@ export function TaskCard({
             </span>
           )}
           <span
-            {...attributes}
-            {...listeners}
-            onClick={(e) => e.stopPropagation()}
-            className="material-symbols-outlined text-gray-500 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-grab active:cursor-grabbing text-[18px] touch-none"
+            className="material-symbols-outlined text-gray-500 opacity-50 group-hover:opacity-100 transition-opacity text-[18px] touch-none"
             title="Drag task"
           >
             drag_indicator
@@ -130,7 +131,7 @@ export function TaskCard({
               <span className="text-[10px] font-mono">{task.dueDate.slice(5)}</span>
             </div>
           )}
-          {task.storyPoints && (
+          {task.storyPoints !== undefined && task.storyPoints !== null && (
             <div className="flex items-center gap-1 text-indigo-300 bg-indigo-500/10 px-1.5 py-0.5 rounded-md">
               <span className="material-symbols-outlined text-[12px]">auto_stories</span>
               <span className="text-[10px] font-semibold">{task.storyPoints}</span>

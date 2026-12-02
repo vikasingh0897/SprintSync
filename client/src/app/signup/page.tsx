@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '../../context/AuthContext';
+import { DEPARTMENTS } from '../../data/employees';
 
 export default function SignupPage() {
   const [name, setName] = useState('');
@@ -109,14 +110,9 @@ export default function SignupPage() {
                   onChange={(e) => setDepartment(e.target.value)}
                   className="w-full bg-[#181a26] border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-white text-sm focus:outline-none focus:border-indigo-500/60 transition-all cursor-pointer"
                 >
-                  <option value="Engineering">Engineering</option>
-                  <option value="Product">Product</option>
-                  <option value="Design">Design</option>
-                  <option value="DevOps">DevOps</option>
-                  <option value="QA">QA</option>
-                  <option value="Marketing">Marketing</option>
-                  <option value="HR">HR</option>
-                  <option value="Operations">Operations</option>
+                  {DEPARTMENTS.filter((d) => d !== 'All').map((dept) => (
+                    <option key={dept} value={dept}>{dept}</option>
+                  ))}
                 </select>
               </div>
             </div>

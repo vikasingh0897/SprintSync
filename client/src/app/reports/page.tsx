@@ -1,60 +1,122 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
-import type { Employee } from '../../data/employees';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { DEPARTMENTS, Employee } from '../../data/employees';
 import type { Column } from '../../data/boardData';
 import { INITIAL_BOARD_DATA } from '../../data/boardData';
-import { employeesApi, boardApi } from '../../lib/api';
+import { employeesApi, boardApi, sprintsApi, tasksApi } from '../../lib/api';
 import { getSocket } from '../../lib/socket';
 
-const RANGE_OPTIONS = ['This Week', 'This Month', 'This Sprint', 'All Time'];
+interface SprintItem {
+  _id?: string;
+  id?: string;
+  name: string;
+  status?: string;
+}
+
+const DEPT_COLORS: Record<string, string> = {
+  Engineering: '#6366f1',
+  Design: '#ec4899',
+  Product: '#f59e0b',
+  Marketing: '#10b981',
+  Analytics: '#06b6d4',
+  'Human Resources': '#a855f7',
+  Finance: '#14b8a6',
+  Sales: '#8b5cf6',
+  Leadership: '#f43f5e',
+};
 
 export default function ReportsPage() {
-  const [selectedRange, setSelectedRange] = useState('This Sprint');
+  const [sprints, setSprints] = useState<SprintItem[]>([]);
+  const [selectedSprintId, setSelectedSprintId] = useState<string>('all');
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [columns, setColumns] = useState<Column[]>(INITIAL_BOARD_DATA.columns);
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
   const [loading, setLoading] = useState(true);
+  const selectedSprintRef = useRef<string>(selectedSprintId);
 
-  const loadReportsData = async () => {
+  useEffect(() => {
+    selectedSprintRef.current = selectedSprintId;
+  }, [selectedSprintId]);
+
+  const loadReportsData = useCallback(async (sprintFilter?: string) => {
+    const targetFilter = sprintFilter ?? selectedSprintRef.current;
     try {
-      const [empRes, boardRes] = await Promise.all([
+      const [empRes, sprintsRes] = await Promise.all([
         employeesApi.getAll().catch(() => ({ success: false })),
-        boardApi.getBoard().catch(() => ({ success: false })),
+        sprintsApi.getAll().catch(() => ({ success: false })),
       ]);
 
       if (empRes.success && Array.isArray(empRes.data)) {
-        setEmployees(
-          empRes.data.map((e: any) => ({
-            id: e._id || e.id,
-            name: e.name,
-            email: e.email,
-            role: e.role,
-            department: e.department,
-            avatarColor: e.avatarColor || '#6366f1',
-            initials: e.initials || 'EM',
-            tasksCompleted: e.tasksCompleted || 0,
-            tasksInProgress: e.tasksInProgress || 0,
-            tasksPending: e.tasksPending || 0,
-            completionRate: e.completionRate || 0,
-            avgScore: e.avgScore || 85,
-            joinedDate: e.joinedDate || '',
-            status: e.status || 'Active',
-          }))
-        );
+        const mappedEmps = empRes.data.map((e: any) => ({
+          id: String(e._id || e.id),
+          name: e.name,
+          email: e.email,
+          role: e.role,
+          department: e.department,
+          avatarColor: e.avatarColor || '#6366f1',
+          initials: e.initials || 'EM',
+          tasksCompleted: e.tasksCompleted || 0,
+          tasksInProgress: e.tasksInProgress || 0,
+          tasksPending: e.tasksPending || 0,
+          completionRate: e.completionRate || 0,
+          avgScore: e.avgScore || 85,
+          joinedDate: e.joinedDate || '',
+          status: e.status || 'Active',
+        }));
+        setEmployees(mappedEmps);
+        setSelectedEmployee((curr) => (curr ? mappedEmps.find((m: Employee) => m.id === curr.id) || null : null));
       }
 
-      if (boardRes.success && Array.isArray(boardRes.data?.columns)) {
-        setColumns(boardRes.data.columns);
+      if (sprintsRes.success && Array.isArray(sprintsRes.data)) {
+        setSprints(sprintsRes.data);
+      }
+
+      if (targetFilter === 'all') {
+        const [boardRes, allTasksRes] = await Promise.all([
+          boardApi.getBoard().catch(() => ({ success: false })),
+          tasksApi.getAll().catch(() => ({ success: false })),
+        ]);
+        const baseCols: Column[] =
+          boardRes.success && Array.isArray(boardRes.data?.columns)
+            ? boardRes.data.columns.map((c: any) => ({ ...c, tasks: [] }))
+            : INITIAL_BOARD_DATA.columns.map((c) => ({ ...c, tasks: [] }));
+
+        if (allTasksRes.success && Array.isArray(allTasksRes.data)) {
+          for (const rawTask of allTasksRes.data) {
+            const col = baseCols.find((c) => c.id === rawTask.columnId);
+            if (col) {
+              col.tasks.push({
+                id: String(rawTask._id || rawTask.id),
+                title: rawTask.title,
+                description: rawTask.description ?? null,
+                priority: rawTask.priority || 'Medium',
+                assignee: rawTask.assignee ?? null,
+                assigneeId: rawTask.assigneeId ? String(rawTask.assigneeId) : null,
+                order: rawTask.order ?? 0,
+                columnId: rawTask.columnId,
+                category: rawTask.category || 'Feature',
+                dueDate: rawTask.dueDate,
+                storyPoints: rawTask.storyPoints,
+              });
+            }
+          }
+        }
+        setColumns(baseCols);
+      } else {
+        const boardRes = await boardApi.getBoard(targetFilter).catch(() => ({ success: false }));
+        if (boardRes.success && Array.isArray(boardRes.data?.columns)) {
+          setColumns(boardRes.data.columns);
+        }
       }
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadReportsData();
-  }, []);
+    loadReportsData(selectedSprintId);
+  }, [selectedSprintId, loadReportsData]);
 
   useEffect(() => {
     const socket = getSocket();
@@ -68,6 +130,9 @@ export default function ReportsPage() {
     socket.on('task:moved', refresh);
     socket.on('task:updated', refresh);
     socket.on('task:deleted', refresh);
+    socket.on('sprint:created', refresh);
+    socket.on('sprint:updated', refresh);
+    socket.on('sprint:deleted', refresh);
 
     return () => {
       socket.off('employee:created', refresh);
@@ -78,8 +143,11 @@ export default function ReportsPage() {
       socket.off('task:moved', refresh);
       socket.off('task:updated', refresh);
       socket.off('task:deleted', refresh);
+      socket.off('sprint:created', refresh);
+      socket.off('sprint:updated', refresh);
+      socket.off('sprint:deleted', refresh);
     };
-  }, []);
+  }, [loadReportsData]);
 
   const allTasks = useMemo(() => columns.flatMap((c) => c.tasks || []), [columns]);
 
@@ -99,18 +167,17 @@ export default function ReportsPage() {
   }, [employees]);
 
   const departmentStats = useMemo(() => {
-    const deptMeta = [
-      { name: 'Engineering', color: '#6366f1' },
-      { name: 'Design', color: '#ec4899' },
-      { name: 'Product', color: '#f59e0b' },
-      { name: 'Marketing', color: '#10b981' },
-      { name: 'Analytics', color: '#06b6d4' },
-      { name: 'Sales', color: '#8b5cf6' },
-    ];
-    return deptMeta.map((dept) => {
-      const members = employees.filter((e) => e.department === dept.name);
+    const deptNames = Array.from(
+      new Set([
+        ...DEPARTMENTS.filter((d) => d !== 'All'),
+        ...employees.map((e) => e.department).filter(Boolean),
+      ])
+    );
+    return deptNames.map((name) => {
+      const members = employees.filter((e) => e.department === name);
       return {
-        ...dept,
+        name,
+        color: DEPT_COLORS[name] || '#6366f1',
         employees: members,
         avgScore: members.length > 0 ? Math.round(members.reduce((acc, e) => acc + e.avgScore, 0) / members.length) : 0,
         tasksCompleted: members.reduce((acc, e) => acc + e.tasksCompleted, 0),
@@ -151,21 +218,34 @@ export default function ReportsPage() {
               {loading ? 'Loading live analytics...' : 'Real-time team performance, task completion, and individual metrics.'}
             </p>
           </div>
-          {/* Date Range */}
+          {/* Sprint Scope Filter */}
           <div className="flex gap-2 overflow-x-auto no-scrollbar sm:flex-wrap pb-1">
-            {RANGE_OPTIONS.map((r) => (
-              <button
-                key={r}
-                onClick={() => setSelectedRange(r)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all shrink-0 ${
-                  selectedRange === r
-                    ? 'bg-indigo-500 text-white shadow-lg shadow-indigo-500/20'
-                    : 'bg-white/5 text-gray-400 hover:bg-white/10 border border-white/5'
-                }`}
-              >
-                {r}
-              </button>
-            ))}
+            <button
+              onClick={() => setSelectedSprintId('all')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all shrink-0 ${
+                selectedSprintId === 'all'
+                  ? 'bg-indigo-500 text-white shadow-lg shadow-indigo-500/20'
+                  : 'bg-white/5 text-gray-400 hover:bg-white/10 border border-white/5'
+              }`}
+            >
+              All Sprints
+            </button>
+            {sprints.map((sp) => {
+              const sid = String(sp._id || sp.id);
+              return (
+                <button
+                  key={sid}
+                  onClick={() => setSelectedSprintId(sid)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all shrink-0 ${
+                    selectedSprintId === sid
+                      ? 'bg-indigo-500 text-white shadow-lg shadow-indigo-500/20'
+                      : 'bg-white/5 text-gray-400 hover:bg-white/10 border border-white/5'
+                  }`}
+                >
+                  {sp.name}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -207,7 +287,7 @@ export default function ReportsPage() {
                     <div className="flex items-center gap-2">
                       <span className="w-2 h-2 rounded-full" style={{ backgroundColor: dept.color }} />
                       <span className="text-sm text-gray-300">{dept.name}</span>
-                      <span className="text-xs text-gray-600">({dept.employees.length} members)</span>
+                      <span className="text-xs text-gray-600">({dept.employees.length} {dept.employees.length === 1 ? 'member' : 'members'})</span>
                     </div>
                     <span className="text-sm font-bold text-white">{dept.avgScore}/100</span>
                   </div>
@@ -217,7 +297,7 @@ export default function ReportsPage() {
                       style={{ width: `${(dept.avgScore / maxDeptScore) * 100}%`, backgroundColor: dept.color }}
                     />
                   </div>
-                  <p className="text-xs text-gray-600 mt-1">{dept.tasksCompleted} tasks completed</p>
+                  <p className="text-xs text-gray-600 mt-1">{dept.tasksCompleted} {dept.tasksCompleted === 1 ? 'task' : 'tasks'} completed</p>
                 </div>
               ))}
             </div>

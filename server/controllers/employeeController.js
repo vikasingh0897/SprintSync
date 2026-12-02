@@ -28,6 +28,7 @@ const generateToken = (user) => {
 // @access  Private
 const getEmployees = async (req, res) => {
   try {
+    await employeeService.syncTaskStats();
     const employees = await employeeService.getAll();
     return res.json({ success: true, count: employees.length, data: employees });
   } catch (error) {

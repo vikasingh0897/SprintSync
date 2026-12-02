@@ -103,6 +103,7 @@ function createGoogleAppsScriptNodemailerTransport(scriptUrl, secret) {
           fromName: sender.name,
         }),
         redirect: 'follow',
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
       })
         .then(async (res) => {
           const rawText = await res.text().catch(() => '');
@@ -611,7 +612,7 @@ async function sendSprintCreatedEmail(creatorEmail, sprint, creatorName = 'Sprin
 
   const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
   const boardUrl = `${clientUrl}/board`;
-  const sprintsUrl = `${clientUrl}/sprints`;
+  const sprintsUrl = `${clientUrl}/board`;
 
   const startStr = sprint.startDate ? new Date(sprint.startDate).toLocaleDateString() : 'Today';
   const endStr = sprint.endDate ? new Date(sprint.endDate).toLocaleDateString() : '—';

@@ -33,6 +33,12 @@ export default function Home() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [greeting, setGreeting] = useState('day');
+
+  useEffect(() => {
+    const hour = new Date().getHours();
+    setGreeting(hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening');
+  }, []);
 
   const loadDashboardData = async () => {
     try {
@@ -179,16 +185,22 @@ export default function Home() {
     };
 
     const handleNewNotification = (notif: any) => {
-      setActivities((prev) => [
-        {
-          id: notif._id || notif.id || `act-${Date.now()}`,
-          title: notif.title,
-          message: notif.message,
-          type: notif.type,
-          createdAt: notif.createdAt || new Date().toISOString(),
-        },
-        ...prev.slice(0, 7),
-      ]);
+      if (!notif?.title) return;
+      if (notif.recipientId && user?.id && String(notif.recipientId) !== String(user.id)) return;
+      const itemId = notif._id || notif.id || `act-${Date.now()}`;
+      setActivities((prev) => {
+        if (prev.some((a) => a.id === itemId)) return prev;
+        return [
+          {
+            id: itemId,
+            title: notif.title,
+            message: notif.message,
+            type: notif.type,
+            createdAt: notif.createdAt || new Date().toISOString(),
+          },
+          ...prev,
+        ].slice(0, 8);
+      });
     };
 
     socket.on('sprint:created', handleSprintUpdated);
@@ -200,8 +212,10 @@ export default function Home() {
     socket.on('task:deleted', handleTaskChange);
     socket.on('employee:created', handleEmployeeChange);
     socket.on('employee:confirmed', handleEmployeeChange);
+    socket.on('employee:updated', handleEmployeeChange);
     socket.on('employee:deleted', handleEmployeeChange);
     socket.on('notification:new', handleNewNotification);
+    socket.on('notification:broadcast', handleNewNotification);
 
     return () => {
       socket.off('sprint:created', handleSprintUpdated);
@@ -213,10 +227,12 @@ export default function Home() {
       socket.off('task:deleted', handleTaskChange);
       socket.off('employee:created', handleEmployeeChange);
       socket.off('employee:confirmed', handleEmployeeChange);
+      socket.off('employee:updated', handleEmployeeChange);
       socket.off('employee:deleted', handleEmployeeChange);
       socket.off('notification:new', handleNewNotification);
+      socket.off('notification:broadcast', handleNewNotification);
     };
-  }, []);
+  }, [user?.id]);
 
   const totalTasks = tasks.length;
   const completedTasks = tasks.filter((t) => t.columnId === 'col-done').length;
@@ -257,7 +273,7 @@ export default function Home() {
               {activeSprint ? `Live · ${activeSprint.name}` : loading ? 'Syncing workspace...' : 'No Active Sprint'}
             </div>
             <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-white leading-tight tracking-tight">
-              Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'},&nbsp;
+              Good {greeting},&nbsp;
               <span className="bg-gradient-to-r from-indigo-300 via-violet-300 to-purple-300 bg-clip-text text-transparent">
                 {user?.name?.split(' ')[0] ?? 'there'}
               </span>

@@ -90,6 +90,10 @@ export async function fetchWithAuth(endpoint: string, options: RequestInit = {})
     headers,
   });
 
+  if (response.status === 401 && typeof window !== 'undefined' && token) {
+    window.dispatchEvent(new CustomEvent('ss:unauthorized'));
+  }
+
   return response;
 }
 
@@ -210,10 +214,10 @@ export const tasksApi = {
     });
     return await handleResponse(res);
   },
-  async move(id: string, columnId: string, order: number) {
+  async move(id: string, columnId: string, order: number, orderedTaskIds?: string[]) {
     const res = await fetchWithAuth(`/tasks/${id}/move`, {
       method: 'PATCH',
-      body: JSON.stringify({ columnId, order }),
+      body: JSON.stringify({ columnId, order, orderedTaskIds }),
     });
     return await handleResponse(res);
   },

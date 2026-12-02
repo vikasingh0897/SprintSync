@@ -6,8 +6,20 @@ const {
   emitTaskUpdated,
   emitTaskDeleted,
   emitTaskAssigned,
+  emitEmployeeUpdated,
   emitNotification,
 } = require('../sockets/socketHandler');
+
+async function syncAndBroadcastEmployeeStats() {
+  try {
+    const updatedEmployees = await employeeService.syncTaskStats();
+    for (const emp of updatedEmployees) {
+      emitEmployeeUpdated(emp);
+    }
+  } catch (err) {
+    console.warn('[TaskController] Failed to sync employee stats:', err.message);
+  }
+}
 
 // @desc    Get all tasks
 // @route   GET /api/tasks
@@ -44,19 +56,19 @@ const createTask = async (req, res) => {
       sprintId,
     } = req.body;
 
-    if (!title) {
+    if (!title || !String(title).trim()) {
       return res.status(400).json({ success: false, message: 'Task title is required' });
     }
 
     // Default to active sprint if not passed
-    let activeSprintId = sprintId;
+    let activeSprintId = sprintId || null;
     if (!activeSprintId) {
       const activeSprint = await sprintService.getActive();
-      activeSprintId = activeSprint ? activeSprint._id : null;
+      activeSprintId = activeSprint ? (activeSprint._id || activeSprint.id) : null;
     }
 
     // Resolve assignee details if assigneeId is given
-    let resolvedAssignee = assignee;
+    let resolvedAssignee = assignee || null;
     let employee = null;
     if (assigneeId) {
       employee = await employeeService.findById(assigneeId);
@@ -69,18 +81,21 @@ const createTask = async (req, res) => {
     }
 
     const newTask = await taskService.create({
-      title: title.trim(),
+      title: String(title).trim(),
       description: description || '',
       priority: priority || 'Medium',
       assignee: resolvedAssignee || null,
-      assigneeId: employee ? (employee._id || employee.id) : (assigneeId || null),
+      assigneeId: employee ? String(employee._id || employee.id) : (assigneeId || null),
       columnId: columnId || 'col-backlog',
       category: category || 'Feature',
       dueDate: dueDate || null,
-      storyPoints: storyPoints ? Number(storyPoints) : 3,
+      storyPoints: storyPoints !== undefined && storyPoints !== '' ? Number(storyPoints) : 3,
       sprintId: activeSprintId,
-      createdBy: req.user?.id || null,
+      createdBy: req.user?.id || req.user?._id || null,
     });
+
+    // Sync employee task stats
+    await syncAndBroadcastEmployeeStats();
 
     // ── Email & Real-time Alert for Task Assignment ──
     let emailAlertSent = false;
@@ -138,15 +153,60 @@ const updateTask = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Task not found' });
     }
 
-    const previousAssigneeId = existing.assigneeId;
-    const updated = await taskService.update(id, req.body);
+    const previousAssigneeId = existing.assigneeId ? String(existing.assigneeId) : '';
+    const previousColumnId = existing.columnId;
+
+    const updatePayload = { ...req.body };
+
+    // Normalize empty string values
+    if (updatePayload.assigneeId === '') updatePayload.assigneeId = null;
+    if (updatePayload.assignee === '') updatePayload.assignee = null;
+    if (updatePayload.dueDate === '') updatePayload.dueDate = null;
+    if (updatePayload.storyPoints !== undefined) {
+      updatePayload.storyPoints = updatePayload.storyPoints === '' ? 3 : Number(updatePayload.storyPoints);
+    }
+
+    // Resolve assignee if assigneeId is provided
+    let assignedEmployee = null;
+    if (updatePayload.assigneeId) {
+      assignedEmployee = await employeeService.findById(updatePayload.assigneeId);
+      if (assignedEmployee) {
+        updatePayload.assignee = assignedEmployee.name;
+        updatePayload.assigneeId = String(assignedEmployee._id || assignedEmployee.id);
+      }
+    } else if (updatePayload.assigneeId === null) {
+      updatePayload.assignee = null;
+    }
+
+    // If columnId changed through update modal, move to end of target column & re-index
+    let updated;
+    if (updatePayload.columnId && updatePayload.columnId !== previousColumnId) {
+      const targetColumnId = updatePayload.columnId;
+      delete updatePayload.columnId;
+
+      if (Object.keys(updatePayload).length > 0) {
+        await taskService.update(id, updatePayload);
+      }
+      const nextOrder = await taskService.getNextOrder(targetColumnId, existing.sprintId);
+      const moveResult = await taskService.moveAndReorder(id, targetColumnId, nextOrder);
+      updated = moveResult ? moveResult.task : await taskService.findById(id);
+    } else {
+      updated = await taskService.update(id, updatePayload);
+    }
+
+    // Sync employee task stats whenever column or assignee changed
+    if (
+      (req.body.columnId && req.body.columnId !== previousColumnId) ||
+      req.body.assigneeId !== undefined ||
+      req.body.assignee !== undefined
+    ) {
+      await syncAndBroadcastEmployeeStats();
+    }
 
     // Check if assignee has changed or was newly assigned
-    if (
-      req.body.assigneeId &&
-      req.body.assigneeId !== previousAssigneeId
-    ) {
-      const employee = await employeeService.findById(req.body.assigneeId);
+    const newAssigneeId = updated?.assigneeId ? String(updated.assigneeId) : '';
+    if (newAssigneeId && newAssigneeId !== previousAssigneeId) {
+      const employee = assignedEmployee || (await employeeService.findById(newAssigneeId));
       if (employee && employee.email) {
         try {
           const assignorName = req.user?.name || 'Workspace Lead';
@@ -184,21 +244,31 @@ const updateTask = async (req, res) => {
 const moveTask = async (req, res) => {
   try {
     const { id } = req.params;
-    const { columnId, order } = req.body;
+    const { columnId, order, orderedTaskIds } = req.body;
 
-    const updated = await taskService.update(id, {
-      columnId,
-      order: order !== undefined ? order : 0,
-    });
+    if (!columnId) {
+      return res.status(400).json({ success: false, message: 'Target columnId is required' });
+    }
 
-    if (!updated) {
+    const moveResult = await taskService.moveAndReorder(id, columnId, order, orderedTaskIds);
+
+    if (!moveResult || !moveResult.task) {
       return res.status(404).json({ success: false, message: 'Task not found' });
     }
 
-    // Real-time broadcast for smooth instant multi-client board sync
-    emitTaskMoved({ id, columnId, order });
+    if (moveResult.sourceColumnId !== moveResult.targetColumnId) {
+      await syncAndBroadcastEmployeeStats();
+    }
 
-    return res.json({ success: true, data: updated });
+    // Real-time broadcast for smooth instant multi-client board sync
+    emitTaskMoved({
+      id: String(moveResult.task._id || moveResult.task.id),
+      columnId: moveResult.targetColumnId,
+      order: moveResult.order,
+      orderedTaskIds: moveResult.orderedTaskIds,
+    });
+
+    return res.json({ success: true, data: moveResult.task });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -216,6 +286,7 @@ const deleteTask = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Task not found' });
     }
 
+    await syncAndBroadcastEmployeeStats();
     emitTaskDeleted(id);
 
     return res.json({ success: true, message: 'Task deleted successfully', id });

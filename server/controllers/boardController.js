@@ -1,4 +1,4 @@
-const { columnService, taskService, sprintService } = require('../services/dataService');
+const { columnService, taskService, sprintService, employeeService } = require('../services/dataService');
 const { getIO } = require('../sockets/socketHandler');
 
 // @desc    Get complete board structure with columns and their tasks
@@ -19,7 +19,7 @@ const getBoard = async (req, res) => {
       ? await taskService.getAll({ sprintId: targetSprintId })
       : [];
 
-    // Map tasks to their respective columns
+    // Map tasks to their respective columns (sorted by order)
     const columnsWithTasks = columns.map((col) => ({
       id: col.columnId || col.id,
       title: col.title,
@@ -27,14 +27,15 @@ const getBoard = async (req, res) => {
       order: col.order,
       tasks: tasks
         .filter((t) => t.columnId === (col.columnId || col.id))
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
         .map((t) => ({
-          id: t._id || t.id,
+          id: String(t._id || t.id),
           title: t.title,
           description: t.description,
           priority: t.priority,
           assignee: t.assignee,
           assigneeId: t.assigneeId,
-          order: t.order,
+          order: t.order ?? 0,
           columnId: t.columnId,
           category: t.category,
           dueDate: t.dueDate,
@@ -66,12 +67,14 @@ const addColumn = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Column title is required' });
     }
 
+    const existingCols = await columnService.getAll();
+    const maxOrder = existingCols.reduce((max, c) => Math.max(max, Number(c.order ?? 0)), -1);
     const columnId = `col-${Date.now()}`;
     const newCol = await columnService.create({
       columnId,
-      title,
+      title: title.trim(),
       color: color || '#6366f1',
-      order: 99,
+      order: maxOrder + 1,
     });
 
     const io = getIO();
@@ -115,6 +118,9 @@ const deleteColumn = async (req, res) => {
     if (!deleted) {
       return res.status(404).json({ success: false, message: 'Column not found' });
     }
+
+    await taskService.deleteByColumn(id);
+    await employeeService.syncTaskStats();
 
     const io = getIO();
     if (io) io.emit('column:deleted', { id });

@@ -81,8 +81,9 @@ app.use((req, res) => {
 });
 
 // Global error handler
-app.use((err, req, res) => {
+app.use((err, req, res, next) => {
   console.error('[ServerError]', err.stack || err.message);
+  if (res.headersSent) return next(err);
   res.status(500).json({
     success: false,
     message: err.message || 'Internal Server Error',

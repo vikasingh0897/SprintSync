@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { DEPARTMENTS, Employee } from '../../data/employees';
-import { employeesApi, API_URL } from '../../lib/api';
+import { employeesApi, getApiUrl } from '../../lib/api';
 import { getSocket } from '../../lib/socket';
 
 const statusColors: Record<string, string> = {
@@ -36,29 +36,37 @@ export default function EmployeesPage() {
     emailError?: string;
   } | null>(null);
   const [resendingId, setResendingId] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  const selectedEmployeeRef = useRef<Employee | null>(selectedEmployee);
+  useEffect(() => {
+    selectedEmployeeRef.current = selectedEmployee;
+  }, [selectedEmployee]);
+
+  const mapEmployee = (e: any): Employee => ({
+    id: String(e._id || e.id),
+    name: e.name,
+    email: e.email,
+    role: e.role,
+    department: e.department,
+    avatarColor: e.avatarColor || '#6366f1',
+    initials: e.initials || 'EM',
+    tasksCompleted: e.tasksCompleted || 0,
+    tasksInProgress: e.tasksInProgress || 0,
+    tasksPending: e.tasksPending || 0,
+    completionRate: e.completionRate || 0,
+    avgScore: e.avgScore || 85,
+    joinedDate: e.joinedDate || new Date().toISOString().split('T')[0],
+    status: e.status || 'Active',
+  });
 
   // Load from backend on mount
   useEffect(() => {
     employeesApi.getAll()
       .then((res) => {
         if (res.success && Array.isArray(res.data)) {
-          const mapped = res.data.map((e: any) => ({
-            id: e._id || e.id,
-            name: e.name,
-            email: e.email,
-            role: e.role,
-            department: e.department,
-            avatarColor: e.avatarColor || '#6366f1',
-            initials: e.initials || 'EM',
-            tasksCompleted: e.tasksCompleted || 0,
-            tasksInProgress: e.tasksInProgress || 0,
-            tasksPending: e.tasksPending || 0,
-            completionRate: e.completionRate || 0,
-            avgScore: e.avgScore || 85,
-            joinedDate: e.joinedDate || new Date().toISOString().split('T')[0],
-            status: e.status || 'Active',
-          }));
-          setEmployees(mapped);
+          setEmployees(res.data.map(mapEmployee));
         }
       })
       .catch(() => {})
@@ -70,43 +78,35 @@ export default function EmployeesPage() {
     const socket = getSocket();
 
     const handleCreated = (emp: any) => {
-      const newEmp: Employee = {
-        id: emp._id || emp.id,
-        name: emp.name,
-        email: emp.email,
-        role: emp.role,
-        department: emp.department,
-        avatarColor: emp.avatarColor || '#6366f1',
-        initials: emp.initials || 'EM',
-        tasksCompleted: 0,
-        tasksInProgress: 0,
-        tasksPending: 0,
-        completionRate: 0,
-        avgScore: 85,
-        joinedDate: emp.joinedDate || new Date().toISOString().split('T')[0],
-        status: emp.status || 'Pending Confirmation',
-      };
+      const newEmp = mapEmployee({ ...emp, status: emp.status || 'Pending Confirmation' });
       setEmployees((prev) => [newEmp, ...prev.filter((e) => e.id !== newEmp.id && e.email !== newEmp.email)]);
     };
 
     const handleConfirmed = (emp: any) => {
+      const empId = String(emp._id || emp.id);
       setEmployees((prev) =>
-        prev.map((e) => (e.id === (emp._id || emp.id) || e.email === emp.email ? { ...e, status: 'Active' } : e))
+        prev.map((e) => (e.id === empId || e.email === emp.email ? { ...e, status: 'Active' } : e))
       );
-      if (selectedEmployee && (selectedEmployee.id === (emp._id || emp.id) || selectedEmployee.email === emp.email)) {
+      if (selectedEmployeeRef.current && (selectedEmployeeRef.current.id === empId || selectedEmployeeRef.current.email === emp.email)) {
         setSelectedEmployee((prev) => (prev ? { ...prev, status: 'Active' } : null));
       }
     };
 
     const handleUpdated = (emp: any) => {
+      const normalized = mapEmployee(emp);
       setEmployees((prev) =>
-        prev.map((e) => (e.id === (emp._id || emp.id) ? { ...e, ...emp } : e))
+        prev.map((e) => (e.id === normalized.id ? normalized : e))
       );
+      if (selectedEmployeeRef.current?.id === normalized.id) {
+        setSelectedEmployee(normalized);
+      }
     };
 
     const handleDeleted = ({ id }: { id: string }) => {
-      setEmployees((prev) => prev.filter((e) => e.id !== id));
-      if (selectedEmployee?.id === id) setSelectedEmployee(null);
+      setEmployees((prev) => prev.filter((e) => e.id !== String(id)));
+      if (selectedEmployeeRef.current?.id === String(id)) {
+        setSelectedEmployee(null);
+      }
     };
 
     socket.on('employee:created', handleCreated);
@@ -120,19 +120,19 @@ export default function EmployeesPage() {
       socket.off('employee:updated', handleUpdated);
       socket.off('employee:deleted', handleDeleted);
     };
-  }, [selectedEmployee]);
+  }, []);
 
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !email || !role) return;
+    if (!name.trim() || !email.trim() || !role.trim()) return;
 
     setIsSubmitting(true);
     setInviteFeedback(null);
     try {
       const res = await employeesApi.invite({
-        name,
-        email,
-        role,
+        name: name.trim(),
+        email: email.trim(),
+        role: role.trim(),
         department,
         avatarColor,
       });
@@ -149,12 +149,17 @@ export default function EmployeesPage() {
         setName('');
         setEmail('');
         setRole('');
-        setTimeout(() => setIsInviteModalOpen(false), 4000);
+        setIsInviteModalOpen(false);
       } else {
-        alert(res.message || 'Failed to invite employee.');
+        setInviteFeedback({
+          message: res.message || 'Failed to invite employee.',
+          emailError: res.message,
+        });
       }
     } catch (err: any) {
-      alert(`Error connecting to backend server (${API_URL}):\n${err?.message || 'Network connection failed'}`);
+      setInviteFeedback({
+        message: `Error connecting to backend server (${getApiUrl()}): ${err?.message || 'Network connection failed'}`,
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -165,18 +170,52 @@ export default function EmployeesPage() {
     try {
       const res = await employeesApi.resendConfirmation(empId);
       if (res.success) {
-        if (res.emailSent === false) {
-          alert(`Confirmation link updated, but email failed to send:\n${res.emailError || 'Check Brevo configuration'}\n\nConfirmation Link: ${res.confirmationLink}`);
-        } else {
-          alert(`Confirmation email resent${res.emailProvider ? ` via ${res.emailProvider}` : ''}!\nConfirmation Link: ${res.confirmationLink}`);
-        }
+        setInviteFeedback({
+          message: res.emailSent === false
+            ? 'Confirmation link regenerated, but email delivery failed.'
+            : `Confirmation email resent${res.emailProvider ? ` via ${res.emailProvider}` : ''}!`,
+          link: res.confirmationLink,
+          previewUrl: res.emailPreviewUrl,
+          emailError: res.emailSent === false ? (res.emailError || 'Check email configuration') : undefined,
+        });
       } else {
-        alert(res.message || 'Failed to resend confirmation email.');
+        setInviteFeedback({ message: res.message || 'Failed to resend confirmation email.' });
       }
     } catch (err: any) {
-      alert(`Error connecting to backend server (${API_URL}):\n${err?.message || 'Network connection failed'}`);
+      setInviteFeedback({
+        message: `Error connecting to backend server (${getApiUrl()}): ${err?.message || 'Network connection failed'}`,
+      });
     } finally {
       setResendingId(null);
+    }
+  };
+
+  const handleStatusChange = async (empId: string, newStatus: Employee['status']) => {
+    try {
+      const res = await employeesApi.update(empId, { status: newStatus });
+      if (res.success && res.data) {
+        const updated = mapEmployee(res.data);
+        setEmployees((prev) => prev.map((e) => (e.id === empId ? updated : e)));
+        setSelectedEmployee(updated);
+      }
+    } catch {}
+  };
+
+  const handleRemoveEmployee = async (empId: string) => {
+    setRemovingId(empId);
+    try {
+      const res = await employeesApi.delete(empId);
+      if (res.success) {
+        setEmployees((prev) => prev.filter((e) => e.id !== empId));
+        setSelectedEmployee(null);
+        setConfirmRemoveId(null);
+      } else {
+        setInviteFeedback({ message: res.message || 'Failed to remove employee.' });
+      }
+    } catch (err: any) {
+      setInviteFeedback({ message: err?.message || 'Failed to remove employee.' });
+    } finally {
+      setRemovingId(null);
     }
   };
 
@@ -562,19 +601,70 @@ export default function EmployeesPage() {
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-3 gap-3">
-                  {[
-                    { label: 'Done', value: selectedEmployee.tasksCompleted, color: 'text-emerald-400' },
-                    { label: 'Active', value: selectedEmployee.tasksInProgress, color: 'text-amber-400' },
-                    { label: 'Pending', value: selectedEmployee.tasksPending, color: 'text-red-400' },
-                  ].map(({ label, value, color }) => (
-                    <div key={label} className="bg-white/3 rounded-xl p-3 text-center">
-                      <p className={`text-2xl font-bold ${color}`}>{value}</p>
-                      <p className="text-xs text-gray-500 mt-0.5">{label}</p>
-                    </div>
-                  ))}
-                </div>
+                <>
+                  <div className="grid grid-cols-3 gap-3">
+                    {[
+                      { label: 'Done', value: selectedEmployee.tasksCompleted, color: 'text-emerald-400' },
+                      { label: 'Active', value: selectedEmployee.tasksInProgress, color: 'text-amber-400' },
+                      { label: 'Pending', value: selectedEmployee.tasksPending, color: 'text-red-400' },
+                    ].map(({ label, value, color }) => (
+                      <div key={label} className="bg-white/3 rounded-xl p-3 text-center">
+                        <p className={`text-2xl font-bold ${color}`}>{value}</p>
+                        <p className="text-xs text-gray-500 mt-0.5">{label}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1.5">
+                      Member Status
+                    </label>
+                    <select
+                      value={selectedEmployee.status}
+                      onChange={(e) => handleStatusChange(selectedEmployee.id, e.target.value as Employee['status'])}
+                      className="w-full bg-[#181a26] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500/60 cursor-pointer"
+                    >
+                      <option value="Active">Active</option>
+                      <option value="Remote">Remote</option>
+                      <option value="On Leave">On Leave</option>
+                    </select>
+                  </div>
+                </>
               )}
+
+              <div className="pt-3 border-t border-white/5 flex items-center justify-between gap-2">
+                {confirmRemoveId === selectedEmployee.id ? (
+                  <div className="flex items-center justify-between w-full gap-2">
+                    <span className="text-xs text-red-400">Remove {selectedEmployee.name}?</span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemoveId(null)}
+                        className="px-3 py-1.5 rounded-lg bg-white/5 text-xs text-gray-300 hover:bg-white/10"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={removingId === selectedEmployee.id}
+                        onClick={() => handleRemoveEmployee(selectedEmployee.id)}
+                        className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-xs font-semibold text-white disabled:opacity-50"
+                      >
+                        {removingId === selectedEmployee.id ? 'Removing...' : 'Confirm'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRemoveId(selectedEmployee.id)}
+                    className="flex items-center gap-1.5 text-xs text-red-400 hover:text-red-300 font-medium"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">person_remove</span>
+                    Remove Member
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

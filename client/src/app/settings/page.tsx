@@ -55,7 +55,7 @@ function applyTheme(theme: Theme) {
 }
 
 export default function SettingsPage() {
-  const { user, logout } = useAuth();
+  const { user, updateUser, logout } = useAuth();
 
   // ── state ──────────────────────────────────────────────────────────────
   const [displayName, setDisplayName] = useState(user?.name ?? '');
@@ -69,11 +69,24 @@ export default function SettingsPage() {
     if (saved.startsWith('#')) saved = 'indigo';
     return saved;
   });
-  const [notifications, setNotifications] = useState<Record<string, boolean>>(
-    Object.fromEntries(NOTIFICATION_SETTINGS.map(s => [s.id, s.default]))
-  );
+  const [notifications, setNotifications] = useState<Record<string, boolean>>(() => {
+    const defaults = Object.fromEntries(NOTIFICATION_SETTINGS.map(s => [s.id, s.default]));
+    if (typeof window === 'undefined') return defaults;
+    try {
+      const saved = localStorage.getItem('ss_notifications');
+      return saved ? { ...defaults, ...JSON.parse(saved) } : defaults;
+    } catch {
+      return defaults;
+    }
+  });
   const [saved, setSaved]   = useState(false);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (user?.name) {
+      setDisplayName((prev) => prev || user.name);
+    }
+  }, [user?.name]);
 
   // Backend URL configuration
   const [backendUrl, setBackendUrl] = useState('');
@@ -142,8 +155,13 @@ export default function SettingsPage() {
   // ── save ───────────────────────────────────────────────────────────────
   const handleSave = async () => {
     setSaving(true);
-    await new Promise(r => setTimeout(r, 600));
-    localStorage.setItem('ss_displayName', displayName);
+    await new Promise(r => setTimeout(r, 300));
+    const trimmed = displayName.trim();
+    if (trimmed) {
+      localStorage.setItem('ss_displayName', trimmed);
+      updateUser({ name: trimmed });
+    }
+    localStorage.setItem('ss_notifications', JSON.stringify(notifications));
     setSaving(false);
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
@@ -317,7 +335,7 @@ export default function SettingsPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-white/[0.03] border border-white/5 rounded-xl">
             <div>
               <p className="text-sm font-medium text-gray-200">Invite Team Members</p>
-              <p className="text-xs text-gray-500 mt-0.5">Send email confirmation invites via Brevo to add people</p>
+              <p className="text-xs text-gray-500 mt-0.5">Send email confirmation invites to add team members</p>
             </div>
             <Link
               href="/employees"

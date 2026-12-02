@@ -13,8 +13,8 @@ router.get('/dev-emails', getDevEmails);
 
 router.use(protect);
 router.get('/', getNotifications);
-router.patch('/:id/read', markAsRead);
 router.patch('/read-all', markAllAsRead);
+router.patch('/:id/read', markAsRead);
 
 module.exports = router;
 
